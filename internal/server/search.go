@@ -275,7 +275,8 @@ func searchTencent(keyword string, page, pageSize int) ([]SearchSong, int, error
 	if page < 1 {
 		page = 1
 	}
-	apiURL := fmt.Sprintf("https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=%d&n=%d&w=%s&format=json&cr=1&t=0&aggr=1&lossless=0&catZhida=1&new_json=1",
+	// 只发送必要字段；上游对旧版聚合参数有时直接返回 500。
+	apiURL := fmt.Sprintf("https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=%d&n=%d&w=%s&format=json&new_json=1",
 		page, pageSize, url.QueryEscape(keyword))
 
 	req, err := http.NewRequest("GET", apiURL, nil)
@@ -291,9 +292,16 @@ func searchTencent(keyword string, page, pageSize int) ([]SearchSong, int, error
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return nil, 0, fmt.Errorf("QQ 音乐搜索失败：HTTP %d", resp.StatusCode)
+	}
+	const maxSearchBytes = 2 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSearchBytes+1))
 	if err != nil {
 		return nil, 0, err
+	}
+	if len(body) > maxSearchBytes {
+		return nil, 0, fmt.Errorf("QQ 音乐搜索响应过大")
 	}
 
 	return parseTencentSearch(body)
@@ -303,6 +311,7 @@ var qqMID = regexp.MustCompile(`^[A-Za-z0-9]{1,32}$`)
 
 func parseTencentSearch(body []byte) ([]SearchSong, int, error) {
 	var txData struct {
+		Code int `json:"code"`
 		Data struct {
 			Song struct {
 				Total int `json:"totalnum"`
@@ -331,6 +340,9 @@ func parseTencentSearch(body []byte) ([]SearchSong, int, error) {
 
 	if err := json.Unmarshal(body, &txData); err != nil {
 		return nil, 0, err
+	}
+	if txData.Code != 0 || txData.Data.Song.List == nil && txData.Data.Song.Total > 0 {
+		return nil, 0, fmt.Errorf("QQ 音乐搜索返回了无效数据")
 	}
 
 	var list []SearchSong

@@ -88,11 +88,13 @@ export class MusicApi {
   ): Promise<{ list: SongEntity[]; total: number }> {
     const url = `https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=${page}&n=${pageSize}&w=${encodeURIComponent(
       keyword
-    )}&format=json&cr=1&t=0&aggr=1&lossless=0&catZhida=1&new_json=1`;
+    )}&format=json&new_json=1`;
 
-    const res = await fetch(url, { headers: { Referer: 'https://y.qq.com/' } as any });
+    const res = await fetch(url, { referrer: 'https://y.qq.com/', signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error(`QQ 音乐搜索失败（HTTP ${res.status}）`);
     const data = await res.json();
-    const items = data.data?.song?.list || [];
+    const items = data.data?.song?.list;
+    if (data.code !== 0 || !Array.isArray(items)) throw new Error('QQ 音乐搜索返回了无效数据');
 
     const validMID = (mid: unknown): mid is string => typeof mid === 'string' && /^[A-Za-z0-9]{1,32}$/.test(mid);
     const list: SongEntity[] = items.filter((item: any) => validMID(item?.mid)).map((item: any) => {

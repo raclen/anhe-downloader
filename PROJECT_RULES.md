@@ -27,7 +27,7 @@
 
 ## 接口备忘
 
-- QQ 搜索：`https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=&n=&w=&format=json&cr=1&t=0&aggr=1&lossless=0&catZhida=1&new_json=1`，需 `Referer: https://y.qq.com/`。注意 `file.size_128mp3/size_320mp3/size_flac` 是**数字**，别声明成 string。
+- QQ 搜索：`https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=&n=&w=&format=json&new_json=1`，后端发送 `Referer: https://y.qq.com/`。只保留必要参数；旧聚合参数的请求可能返回 500。`file.size_128mp3/size_320mp3/size_flac` 是**数字**，`file.media_mid` 和歌曲 `mid` 分开保存。
 - QQ 歌词：`https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=&format=json&nobase64=0&g_tk=5381`，返回 base64。
 - QQ 封面：`https://y.qq.com/music/photo_new/T002R500x500M000<album.mid>.jpg`。
 - 酷我封面：`hts_MVPIC` 是 MV 截图（可能是 324×183），必须优先用 `web_albumpic_short` 专辑封面并升级到 500×500。
