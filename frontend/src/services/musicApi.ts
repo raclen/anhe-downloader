@@ -1,4 +1,4 @@
-import { MusicSource, SongEntity } from '../types/music';
+import type { MusicQuality, MusicSource, SongEntity } from '../types/music';
 
 // 格式化秒数为 mm:ss
 export function formatDuration(seconds: number): string {
@@ -94,10 +94,13 @@ export class MusicApi {
     const data = await res.json();
     const items = data.data?.song?.list || [];
 
-    const list: SongEntity[] = items.map((item: any) => {
-      const types: ('128k' | '320k' | 'flac')[] = ['128k'];
-      if (item.file?.size_320mp3 && item.file.size_320mp3 !== '0') types.push('320k');
-      if (item.file?.size_flac && item.file.size_flac !== '0') types.push('flac');
+    const validMID = (mid: unknown): mid is string => typeof mid === 'string' && /^[A-Za-z0-9]{1,32}$/.test(mid);
+    const list: SongEntity[] = items.filter((item: any) => validMID(item?.mid)).map((item: any) => {
+      const types: MusicQuality[] = [];
+      if (Number(item.file?.size_128mp3) > 0) types.push('128k');
+      if (Number(item.file?.size_320mp3) > 0) types.push('320k');
+      if (Number(item.file?.size_flac) > 0) types.push('flac');
+      if (!types.length) types.push('128k');
 
       return {
         id: `tx_${item.mid}`,
@@ -106,10 +109,12 @@ export class MusicApi {
         singer: item.singer?.map((s: any) => s.name).join(' / ') || '群星',
         album: item.album?.name || '',
         duration: item.interval || 0,
-        cover: item.album?.mid
+        cover: validMID(item.album?.mid)
           ? `https://y.qq.com/music/photo_new/T002R500x500M000${item.album.mid}.jpg`
           : '',
         songmid: item.mid,
+        strMediaMid: validMID(item.file?.media_mid) ? item.file.media_mid : undefined,
+        albumMid: validMID(item.album?.mid) ? item.album.mid : undefined,
         types
       };
     });

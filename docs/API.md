@@ -96,6 +96,12 @@ curl "http://127.0.0.1:45678/api/search?keyword=%E6%99%B4%E5%A4%A9&source=tx&pag
 
 ---
 
+## POST /api/probe-audio
+
+本机同源音频验证。输入 JSON `{"url":"https://example.invalid/audio.mp3"}`，成功返回 `{"format":"mp3"}`。探测只读有限的开头字节，支持 MP3、FLAC 及用于试听的 M4A 容器，不代表整首音频已成功下载。仅接受公网 HTTP(S) 音频地址，无效或非音频响应不会进入下载队列。
+
+---
+
 ## GET /api/lyric
 
 抓取 LRC 歌词，按平台 ID 精确获取，失败时按歌名 + 歌手全网检索。

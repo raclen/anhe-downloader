@@ -56,6 +56,9 @@ func slowAudioServer(t *testing.T) *httptest.Server {
 		flusher, _ := w.(http.Flusher)
 		buf := make([]byte, 1024)
 		for i := 0; i < 1024; i++ {
+			if i == 0 {
+				copy(buf, "ID3\x03\x00\x00\x00\x00\x00\x00")
+			}
 			if _, err := w.Write(buf); err != nil {
 				return
 			}
@@ -194,5 +197,21 @@ func TestCancelCompletedTaskReturnsFalse(t *testing.T) {
 	waitTaskStatus(t, e, task.ID, StatusCompleted)
 	if e.CancelTask(task.ID) {
 		t.Fatal("已完成任务不应允许取消")
+	}
+}
+
+func TestDownloadRejectsErrorPageDisguisedAsAudio(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("<html>上游错误</html>"))
+	}))
+	defer srv.Close()
+	e := NewEngine(1)
+	task := e.Enqueue(&DownloadRequest{URL: srv.URL, Title: "错误页", SaveDir: t.TempDir()})
+	waitTaskStatus(t, e, task.ID, StatusError)
+	for _, name := range []string{task.SavePath, task.SavePath + ".downloading"} {
+		if _, err := os.Stat(name); !os.IsNotExist(err) {
+			t.Fatalf("错误页不应保存为文件：%s", name)
+		}
 	}
 }

@@ -14,15 +14,17 @@ import (
 )
 
 type SearchSong struct {
-	ID       string   `json:"id"`
-	Source   string   `json:"source"`
-	Name     string   `json:"name"`
-	Singer   string   `json:"singer"`
-	Album    string   `json:"album"`
-	Duration int      `json:"duration"`
-	Cover    string   `json:"cover"`
-	Songmid  string   `json:"songmid"`
-	Types    []string `json:"types"`
+	ID          string   `json:"id"`
+	Source      string   `json:"source"`
+	Name        string   `json:"name"`
+	Singer      string   `json:"singer"`
+	Album       string   `json:"album"`
+	Duration    int      `json:"duration"`
+	Cover       string   `json:"cover"`
+	Songmid     string   `json:"songmid"`
+	StrMediaMid string   `json:"strMediaMid,omitempty"`
+	AlbumMid    string   `json:"albumMid,omitempty"`
+	Types       []string `json:"types"`
 }
 
 type SearchResponse struct {
@@ -294,6 +296,12 @@ func searchTencent(keyword string, page, pageSize int) ([]SearchSong, int, error
 		return nil, 0, err
 	}
 
+	return parseTencentSearch(body)
+}
+
+var qqMID = regexp.MustCompile(`^[A-Za-z0-9]{1,32}$`)
+
+func parseTencentSearch(body []byte) ([]SearchSong, int, error) {
 	var txData struct {
 		Data struct {
 			Song struct {
@@ -311,9 +319,10 @@ func searchTencent(keyword string, page, pageSize int) ([]SearchSong, int, error
 						Mid  string `json:"mid"`
 					} `json:"album"`
 					File struct {
-						Size128  int64 `json:"size_128mp3"`
-						Size320  int64 `json:"size_320mp3"`
-						SizeFlac int64 `json:"size_flac"`
+						MediaMID string `json:"media_mid"`
+						Size128  int64  `json:"size_128mp3"`
+						Size320  int64  `json:"size_320mp3"`
+						SizeFlac int64  `json:"size_flac"`
 					} `json:"file"`
 				} `json:"list"`
 			} `json:"song"`
@@ -326,6 +335,9 @@ func searchTencent(keyword string, page, pageSize int) ([]SearchSong, int, error
 
 	var list []SearchSong
 	for _, item := range txData.Data.Song.List {
+		if !qqMID.MatchString(item.Mid) {
+			continue
+		}
 		var singers []string
 		for _, s := range item.Singer {
 			if s.Name != "" {
@@ -341,29 +353,41 @@ func searchTencent(keyword string, page, pageSize int) ([]SearchSong, int, error
 			name = cleanHTMLTags(item.Title)
 		}
 
-		cover := ""
-		if item.Album.Mid != "" {
+		cover, mediaMID, albumMID := "", "", ""
+		if qqMID.MatchString(item.File.MediaMID) {
+			mediaMID = item.File.MediaMID
+		}
+		if qqMID.MatchString(item.Album.Mid) {
+			albumMID = item.Album.Mid
 			cover = fmt.Sprintf("https://y.qq.com/music/photo_new/T002R500x500M000%s.jpg", item.Album.Mid)
 		}
 
-		types := []string{"128k"}
+		types := []string{}
+		if item.File.Size128 > 0 {
+			types = append(types, "128k")
+		}
 		if item.File.Size320 > 0 {
 			types = append(types, "320k")
 		}
 		if item.File.SizeFlac > 0 {
 			types = append(types, "flac")
 		}
+		if len(types) == 0 {
+			types = append(types, "128k")
+		}
 
 		list = append(list, SearchSong{
-			ID:       fmt.Sprintf("tx_%s", item.Mid),
-			Source:   "tx",
-			Name:     name,
-			Singer:   cleanHTMLTags(singer),
-			Album:    cleanHTMLTags(item.Album.Name),
-			Duration: item.Interval,
-			Cover:    cover,
-			Songmid:  item.Mid,
-			Types:    types,
+			ID:          fmt.Sprintf("tx_%s", item.Mid),
+			Source:      "tx",
+			Name:        name,
+			Singer:      cleanHTMLTags(singer),
+			Album:       cleanHTMLTags(item.Album.Name),
+			Duration:    item.Interval,
+			Cover:       cover,
+			Songmid:     item.Mid,
+			StrMediaMid: mediaMID,
+			AlbumMid:    albumMID,
+			Types:       types,
 		})
 	}
 

@@ -1,13 +1,13 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"unicode"
 )
@@ -26,116 +26,71 @@ var digitsOnly = regexp.MustCompile(`^\d+$`)
 const minFullAudioBytes int64 = 900 * 1024
 
 // resolveAudio 统一音源解析入口（服务端执行，彻底规避浏览器 CORS）
-func resolveAudio(source, songmid, title, singer, quality string) (*ResolveResult, error) {
+func resolveAudio(ctx context.Context, source, songmid, title, singer, quality string) (*ResolveResult, error) {
 	quality = normalizeQuality(quality)
-	var candidates []*ResolveResult
-
-	add := func(r *ResolveResult) {
-		if r != nil && r.URL != "" {
-			candidates = append(candidates, r)
-		}
-	}
-
-	// 1. 原平台直链（酷我 / 网易云 / 酷狗）
-	switch source {
-	case "kw":
-		if digitsOnly.MatchString(songmid) {
-			if r, err := resolveKuWo(songmid, quality); err == nil {
-				add(r)
-			}
-		}
-	case "wy":
-		if r, err := resolveNetEase(songmid); err == nil {
-			add(r)
-		}
-	case "kg":
-		if songmid != "" {
-			if r, err := resolveKuGouHash(songmid, quality); err == nil {
-				add(r)
-			}
-		}
-	}
-
-	// 2. 跨源兜底：酷我 → 酷狗 → 网易云（按歌名 + 歌手匹配）
-	if r, err := resolveCrossKuWo(title, singer, quality); err == nil {
-		add(r)
-	}
-	if r, err := resolveCrossKuGou(title, singer, quality); err == nil {
-		add(r)
-	}
-	if r, err := resolveCrossNetEase(title, singer); err == nil {
-		add(r)
-	}
-
-	// 3. 选中第一个「非试听片段」的可用直链
-	var unknown *ResolveResult
 	shortOnly := false
-	for _, cand := range candidates {
-		size, state := probeAudio(cand.URL)
-		if state == probeInvalid {
-			continue
+	try := func(resolve func() (*ResolveResult, error)) *ResolveResult {
+		if ctx.Err() != nil {
+			return nil
 		}
-		if state == probeUnknown {
-			// 探测失败（可能仅是不支持 Range），保留作兜底
-			if unknown == nil {
-				unknown = cand
-			}
-			continue
+		cand, err := resolve()
+		if err != nil || cand == nil {
+			return nil
 		}
-		if size > 0 && size < minFullAudioBytes {
+		u, err := mediaURL(strings.TrimSpace(cand.URL))
+		if err != nil {
+			return nil
+		}
+		probe, err := probeAudio(ctx, mediaProbeClient, u.String())
+		if err != nil || probe.Format == "m4a" {
+			return nil
+		}
+		if probe.Size > 0 && probe.Size < minFullAudioBytes {
 			shortOnly = true
-			continue
+			return nil
 		}
+		cand.URL = u.String()
+		cand.Format = probe.Format
+		if probe.Format == "flac" {
+			cand.Quality = "flac"
+		}
+		return cand
+	}
+
+	// 原平台通过探测便直接返回；仅在失败后才搜索其他平台的同一首歌。
+	if cand := try(func() (*ResolveResult, error) {
+		switch source {
+		case "kw":
+			if digitsOnly.MatchString(songmid) {
+				return resolveKuWo(songmid, quality)
+			}
+		case "wy":
+			return resolveNetEase(songmid)
+		case "kg":
+			if songmid != "" {
+				return resolveKuGouHash(songmid, quality)
+			}
+		}
+		return nil, nil
+	}); cand != nil {
 		return cand, nil
 	}
-
-	if unknown != nil {
-		return unknown, nil
+	if strings.TrimSpace(title) != "" {
+		for _, resolve := range []func() (*ResolveResult, error){
+			func() (*ResolveResult, error) { return resolveCrossKuWo(title, singer, quality) },
+			func() (*ResolveResult, error) { return resolveCrossKuGou(title, singer, quality) },
+			func() (*ResolveResult, error) { return resolveCrossNetEase(title, singer) },
+		} {
+			if cand := try(resolve); cand != nil {
+				return cand, nil
+			}
+		}
 	}
 	if shortOnly {
 		return nil, fmt.Errorf("《%s》暂无可下载的完整音源（VIP / 付费或版权限制），可换其他版本试试", strings.TrimSpace(title))
 	}
 
 	return nil, fmt.Errorf("暂未找到《%s》可用的音源直链", strings.TrimSpace(title))
-}
-
-const (
-	probeOK = iota
-	probeUnknown
-	probeInvalid
-)
-
-// probeAudio 探测音频大小（只读 1 字节，避免整段下载）
-func probeAudio(rawURL string) (int64, int) {
-	req, err := http.NewRequest("GET", rawURL, nil)
-	if err != nil {
-		return 0, probeInvalid
-	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-	req.Header.Set("Range", "bytes=0-1")
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return 0, probeUnknown
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
-		return 0, probeInvalid
-	}
-	ct := strings.ToLower(resp.Header.Get("Content-Type"))
-	if strings.Contains(ct, "text/html") || strings.Contains(ct, "application/json") {
-		return 0, probeInvalid
-	}
-
-	if cr := resp.Header.Get("Content-Range"); cr != "" {
-		if idx := strings.LastIndex(cr, "/"); idx >= 0 {
-			if total, err := strconv.ParseInt(cr[idx+1:], 10, 64); err == nil {
-				return total, probeOK
-			}
-		}
-	}
-	return resp.ContentLength, probeOK
 }
 
 // resolveCrossKuWo 通过「歌名 + 歌手」在酷我检索同曲目并解析 MP3 直链
@@ -377,7 +332,7 @@ func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "缺少 title 或 songmid，无法解析音源", http.StatusBadRequest)
 		return
 	}
-	result, err := resolveAudio(source, songmid, title, singer, q.Get("quality"))
+	result, err := resolveAudio(r.Context(), source, songmid, title, singer, q.Get("quality"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return

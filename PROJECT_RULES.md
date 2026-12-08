@@ -6,7 +6,7 @@
 
 - 桌面端 = Go 单二进制 + 内嵌 `frontend/dist`（`//go:embed all:frontend/dist`）+ native WebView2。
 - 改前端后必须 `cd frontend && pnpm build`，再 `go build -ldflags "-H windowsgui -s -w" -o anhe-downloader.exe .`，否则 exe 里仍是旧 dist。
-- 音源解析统一放在 Go 后端 `/api/resolve`，浏览器端只做展示与兜底。原因：`antiserver.kuwo.cn` 等接口**没有 CORS 头**，前端直接 fetch 会失败。
+- 内置解析统一走 Go 后端 `/api/resolve`。用户导入的洛雪脚本优先为同平台取链，失败后再用内置解析；原始歌曲 ID 不得拿去直接请求其他平台。脚本返回的地址走本机同源 `/api/probe-audio` 检查有限音频字节，不能用浏览器跨域 `fetch` 或仅用状态码判断可下载；最终写盘再次验证格式，错误页不能覆盖有效文件。
 
 ## 音源现状（2026-10 实测）
 

@@ -11,6 +11,8 @@ export interface SongEntity {
   duration: number; // 秒
   cover: string;
   songmid: string;
+  strMediaMid?: string;
+  albumMid?: string;
   hash?: string;
   types: MusicQuality[];
   lrcUrl?: string;

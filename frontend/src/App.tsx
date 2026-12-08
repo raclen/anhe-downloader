@@ -60,16 +60,17 @@ export const App: React.FC = () => {
   }, []);
 
   const loadSourceScript = async (): Promise<boolean> => {
+    const engine = SoundSourceEngine.getInstance();
     try {
-      const r = await fetch('/api/source-script');
+      const r = await fetch('/api/source-script', { cache: 'no-store' });
       if (!r.ok) throw new Error('音源脚本文件未找到');
       const code = await r.text();
-      const engine = SoundSourceEngine.getInstance();
-      const ok = engine.initFromScript(code);
+      const ok = engine.initFromScript(code, r.headers.get('X-Anhe-Source-Kind') === 'custom');
       setSoundSourceMeta({ ...engine.meta });
       return ok;
-    } catch (e) {
-      console.warn('加载服务端音源脚本失败:', e);
+    } catch {
+      engine.clearSource();
+      setSoundSourceMeta({ ...engine.meta });
       return false;
     }
   };
@@ -114,7 +115,7 @@ export const App: React.FC = () => {
     const hide = message.loading(`正在为《${song.name}》解析 ${quality.toUpperCase()} 直链...`, 0);
     try {
       const engine = SoundSourceEngine.getInstance();
-      const resolved = await engine.resolveAudioUrl(song, quality);
+      const resolved = await engine.resolveAudioUrl(song, quality, { allowQualityFallback: settings.autoFallback });
       hide();
 
       // 获取歌词
@@ -183,7 +184,7 @@ export const App: React.FC = () => {
     const hide = message.loading(`正在获取《${song.name}》试听音轨...`, 0);
     try {
       const engine = SoundSourceEngine.getInstance();
-      const resolved = await engine.resolveAudioUrl(song, '128k');
+      const resolved = await engine.resolveAudioUrl(song, '128k', { preview: true });
       hide();
       setCurrentPlayingSong(song);
       setCurrentAudioUrl(resolved.url);

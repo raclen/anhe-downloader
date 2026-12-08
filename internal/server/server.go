@@ -59,6 +59,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/config", s.handleConfig)
 	mux.HandleFunc("/api/search", s.handleSearch)
 	mux.HandleFunc("/api/resolve", s.handleResolve)
+	mux.HandleFunc("/api/probe-audio", handleProbeAudio(mediaProbeClient))
 	mux.HandleFunc("/api/lyric", s.handleLyric)
 	mux.HandleFunc("/api/select-dir", s.handleSelectDir)
 	mux.HandleFunc("/api/open-folder", s.handleOpenFolder)
@@ -108,7 +109,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"defaultDownloadDir": s.defaultDir,
 		"hasScript":          fileExists(scriptPath),
 		"scriptPath":         scriptPath,
-		"version":            "1.4.0",
+		"version":            "1.4.1",
 		"appName":            "风宝音乐下载器",
 	}
 	writeJSON(w, resp)
@@ -165,16 +166,24 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSourceScript(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		data, err := os.ReadFile(s.currentScriptPath())
+		scriptPath := s.currentScriptPath()
+		kind := "builtin"
+		if filepath.Clean(scriptPath) == filepath.Clean(s.customScriptPath) {
+			kind = "custom"
+		}
+		data, err := os.ReadFile(scriptPath)
 		if err != nil {
 			// 尝试当前目录长青音源
 			data, err = os.ReadFile("长青SVIP音源v1.3.0.protected.js")
+			kind = "builtin"
 		}
 		if err != nil {
 			http.Error(w, "未找到音源脚本: "+err.Error(), http.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Header().Set("X-Anhe-Source-Kind", kind)
+		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(data)
 
 	case http.MethodPost:

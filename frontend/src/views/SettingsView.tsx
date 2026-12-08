@@ -56,7 +56,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           songmid: '231616',
           types: ['128k', '320k', 'flac']
         },
-        '320k'
+        '320k',
+        { selectedOnly: engine.isReady(), preview: true }
       );
       message.success(`解析测试成功！通道: [${res.resolver}]，响应正常！`);
     } catch (e: any) {
@@ -76,7 +77,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       // 1. 先在内存里验证脚本能否注册解析处理器，失败则不入库（避免重启后音源彻底失效）
       const engine = SoundSourceEngine.getInstance();
-      if (!engine.initFromScript(content)) {
+      if (!engine.initFromScript(content, true)) {
         message.error(`脚本无效：${engine.meta.error || '未注册 request 处理器'}`);
         await onReloadSource();
         return false;

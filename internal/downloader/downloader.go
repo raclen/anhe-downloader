@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"anhe-downloader/internal/audiocheck"
+
 	flacpicture "github.com/go-flac/flacpicture"
 	flacvorbis "github.com/go-flac/flacvorbis"
 	flac "github.com/go-flac/go-flac"
@@ -294,12 +296,25 @@ func (e *Engine) downloadFile(ctx context.Context, req *DownloadRequest, task *T
 
 	resp, err := e.httpClient.Do(httpReq)
 	if err != nil {
-		return fmt.Errorf("网络请求失败: %w", err)
+		if ctx.Err() != nil {
+			return errTaskCancelled
+		}
+		return errors.New("音频下载网络请求失败")
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
 		return fmt.Errorf("服务器返回状态码: %d", resp.StatusCode)
+	}
+	reader, format, err := audiocheck.ReadPrefix(resp.Body)
+	if ctx.Err() != nil {
+		return errTaskCancelled
+	}
+	if err != nil {
+		return errors.New("读取音频文件头失败")
+	}
+	if format != req.Format {
+		return errors.New("服务器未返回预期格式的音频")
 	}
 
 	total := resp.ContentLength
@@ -313,7 +328,7 @@ func (e *Engine) downloadFile(ctx context.Context, req *DownloadRequest, task *T
 			return errTaskCancelled
 		}
 
-		n, readErr := resp.Body.Read(buf)
+		n, readErr := reader.Read(buf)
 		if n > 0 {
 			_, writeErr := out.Write(buf[:n])
 			if writeErr != nil {
