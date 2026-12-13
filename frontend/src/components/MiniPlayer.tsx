@@ -95,7 +95,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ currentSong, audioUrl, o
             <CustomerServiceOutlined />
           </div>
           <div>
-            <div style={{ fontWeight: 600, color: '#0f172a', fontSize: 13 }}>风宝音乐播放器就绪</div>
+            <div style={{ fontWeight: 600, color: '#0f172a', fontSize: 13 }}>安禾音乐播放器就绪</div>
             <div style={{ color: '#94a3b8', fontSize: 12 }}>点击歌曲列表中的「试听」即可在此播放</div>
           </div>
         </div>

@@ -7,7 +7,7 @@ import {
   SettingOutlined,
   CheckCircleFilled
 } from '@ant-design/icons';
-import { AppSettings, DownloadTask, MusicQuality, SongEntity, SoundSourceMeta } from './types/music';
+import { AppSettings, DownloadTask, MusicQuality, SongEntity, SoundSourceMeta, TaskAction } from './types/music';
 import { SoundSourceEngine } from './services/soundSourceEngine';
 import { MusicApi } from './services/musicApi';
 import { SearchView } from './views/SearchView';
@@ -217,9 +217,10 @@ export const App: React.FC = () => {
     }).catch(() => {});
   };
 
-  // 取消任务
-  const handleCancelTask = (id: string) => {
-    fetch('/api/cancel-task', {
+  // 任务操作：取消 / 继续 / 重试 / 删除
+  const handleTaskAction = (action: TaskAction, id: string) => {
+    const endpoint = `/api/${action}-task`;
+    fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id })
@@ -227,13 +228,42 @@ export const App: React.FC = () => {
       .then(async (res) => {
         const data = await res.json().catch(() => ({}));
         if (data.success) {
-          message.info('任务已取消');
+          const tips: Record<TaskAction, string> = {
+            cancel: '任务已暂停，可稍后继续',
+            resume: '已从断点继续下载',
+            retry: '已重新加入下载队列',
+            remove: '任务已删除'
+          };
+          message.info(tips[action]);
         } else {
-          message.warning('任务已结束或正在收尾，无法取消');
+          const warnings: Record<TaskAction, string> = {
+            cancel: '任务已结束或正在收尾，无法暂停',
+            resume: '只有暂停中的任务可以继续',
+            retry: '只有失败的任务可以重试',
+            remove: '运行中的任务请先暂停再删除'
+          };
+          message.warning(warnings[action]);
         }
         fetchTasks();
       })
       .catch(() => {});
+  };
+
+  // 清空已完成：必须同时删除后端任务，否则下一次轮询会把记录拉回来
+  const handleClearCompleted = async () => {
+    const done = tasks.filter((t) => t.status === 'completed');
+    await Promise.all(
+      done.map((t) =>
+        fetch('/api/remove-task', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: t.id })
+        }).catch(() => undefined)
+      )
+    );
+    setTasks((prev) => prev.filter((t) => t.status !== 'completed'));
+    fetchTasks();
+    message.success(`已清理 ${done.length} 条完成记录（文件不会被删除）`);
   };
 
   const activeTasksCount = tasks.filter((t) => t.status === 'downloading' || t.status === 'pending').length;
@@ -259,7 +289,7 @@ export const App: React.FC = () => {
           <div className="logo-area">
             <div className="logo-icon">♪</div>
             <div>
-              <div className="logo-text">风宝音乐下载器</div>
+              <div className="logo-text">安禾音乐下载器</div>
               <div style={{ fontSize: 11, color: '#64748b' }}>AnHe Downloader</div>
             </div>
           </div>
@@ -344,9 +374,9 @@ export const App: React.FC = () => {
             {activeNav === 'downloads' && (
               <DownloadsView
                 tasks={tasks}
-                onCancelTask={handleCancelTask}
+                onTaskAction={handleTaskAction}
                 onOpenFolder={handleOpenFolder}
-                onClearCompleted={() => setTasks((prev) => prev.filter((t) => t.status !== 'completed'))}
+                onClearCompleted={handleClearCompleted}
               />
             )}
 

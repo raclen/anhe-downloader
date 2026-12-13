@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="icon.png" width="96" alt="风宝音乐下载器图标">
+  <img src="icon.png" width="96" alt="安禾音乐下载器图标">
 </p>
 
-<h1 align="center">风宝音乐下载器 · AnHe Music Downloader</h1>
+<h1 align="center">安禾音乐下载器 · AnHe Music Downloader</h1>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2B-blue?style=flat-square&logo=windows" alt="Platform">
@@ -23,7 +23,7 @@
 
 ## 📖 简介
 
-风宝音乐下载器是一个面向 Windows 10/11 的轻量桌面应用：
+安禾音乐下载器是一个面向 Windows 10/11 的轻量桌面应用：
 
 - 后端使用 Go 编写，编译为**单个 exe**（约 9.3MB），前端资源通过 `go:embed` 打包进二进制；
 - 界面基于原生 WebView2，启动快、内存占用低，不需要安装 Electron 或额外浏览器；

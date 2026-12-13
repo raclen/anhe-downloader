@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"io/fs"
@@ -17,6 +18,12 @@ import (
 	"anhe-downloader/internal/downloader"
 )
 
+// 应用名称与版本集中定义，避免界面、接口与提示文案各自维护一份
+const (
+	appName    = "安禾音乐下载器"
+	appVersion = "1.4.2"
+)
+
 type Server struct {
 	engine            *downloader.Engine
 	embedFS           fs.FS
@@ -31,13 +38,22 @@ type Server struct {
 func NewServer(engine *downloader.Engine, embedFS fs.FS, scriptPath string) *Server {
 	// 默认音乐下载目录：用户的 Music 目录下的 AnHeMusic
 	home, err := os.UserHomeDir()
-	defaultMusicDir := "C:\\Users\\Administrator\\Music"
-	if err == nil {
+	defaultMusicDir := filepath.Join(".", "AnHeMusic")
+	if err == nil && strings.TrimSpace(home) != "" {
 		defaultMusicDir = filepath.Join(home, "Music", "AnHeMusic")
-	} else {
-		defaultMusicDir = "E:\\Music\\Downloads"
 	}
 	_ = os.MkdirAll(defaultMusicDir, 0755)
+
+	// 直链过期（401/403/410）时由后端重新解析一次，避免长队列里旧直链集体失效
+	if engine != nil {
+		engine.SetURLResolver(func(ctx context.Context, req *downloader.DownloadRequest) (string, error) {
+			result, err := resolveAudio(ctx, req.Source, req.Songmid, req.Title, req.Singer, req.Quality)
+			if err != nil || result == nil {
+				return "", err
+			}
+			return result.URL, nil
+		})
+	}
 
 	customScriptPath := filepath.Join(filepath.Dir(scriptPath), "custom-source.js")
 	bundledScriptPath := filepath.Join(filepath.Dir(scriptPath), "长青SVIP音源v1.3.0.protected.js")
@@ -67,6 +83,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/download", s.handleDownload)
 	mux.HandleFunc("/api/tasks", s.handleTasks)
 	mux.HandleFunc("/api/cancel-task", s.handleCancelTask)
+	mux.HandleFunc("/api/resume-task", s.handleResumeTask)
+	mux.HandleFunc("/api/retry-task", s.handleRetryTask)
+	mux.HandleFunc("/api/remove-task", s.handleRemoveTask)
 
 	// 前端静态文件托管
 	if s.embedFS != nil {
@@ -109,8 +128,8 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"defaultDownloadDir": s.defaultDir,
 		"hasScript":          fileExists(scriptPath),
 		"scriptPath":         scriptPath,
-		"version":            "1.4.1",
-		"appName":            "风宝音乐下载器",
+		"version":            appVersion,
+		"appName":            appName,
 	}
 	writeJSON(w, resp)
 }
@@ -333,12 +352,13 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// format 只是期望值，最终扩展名以下载到的文件头为准；这里只拦截明显非法的输入
 	req.Format = strings.ToLower(strings.TrimSpace(req.Format))
 	if req.Format == "" {
 		req.Format = "mp3"
 	}
-	if req.Format != "mp3" && req.Format != "flac" {
-		http.Error(w, "不支持的音频格式，仅支持 mp3 / flac", http.StatusBadRequest)
+	if !downloader.IsSupportedFormat(req.Format) {
+		http.Error(w, "不支持的音频格式，仅支持 mp3 / flac / m4a / aac / ogg / opus / wav", http.StatusBadRequest)
 		return
 	}
 
@@ -372,6 +392,26 @@ func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCancelTask(w http.ResponseWriter, r *http.Request) {
+	s.handleTaskAction(w, r, s.engine.CancelTask)
+}
+
+// handleResumeTask 继续已暂停的任务，沿用磁盘断点续传。
+func (s *Server) handleResumeTask(w http.ResponseWriter, r *http.Request) {
+	s.handleTaskAction(w, r, s.engine.ResumeTask)
+}
+
+// handleRetryTask 重试失败任务：丢弃半成品后重新下载。
+func (s *Server) handleRetryTask(w http.ResponseWriter, r *http.Request) {
+	s.handleTaskAction(w, r, s.engine.RetryTask)
+}
+
+// handleRemoveTask 删除已结束的任务记录，并清理遗留断点文件。
+func (s *Server) handleRemoveTask(w http.ResponseWriter, r *http.Request) {
+	s.handleTaskAction(w, r, s.engine.RemoveTask)
+}
+
+// handleTaskAction 统一解析任务 id 并返回 { success: bool } 结果。
+func (s *Server) handleTaskAction(w http.ResponseWriter, r *http.Request, action func(string) bool) {
 	var body struct {
 		ID string `json:"id"`
 	}
@@ -386,8 +426,7 @@ func (s *Server) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ok := s.engine.CancelTask(body.ID)
-	writeJSON(w, map[string]bool{"success": ok})
+	writeJSON(w, map[string]bool{"success": action(body.ID)})
 }
 
 func writeJSON(w http.ResponseWriter, data interface{}) {

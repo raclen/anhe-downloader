@@ -145,6 +145,87 @@ func TestCancelPendingTaskViaHTTP(t *testing.T) {
 	}
 }
 
+func TestTaskActionsRequireID(t *testing.T) {
+	s, _ := newTestServer(t)
+	for _, path := range []string{"/api/cancel-task", "/api/resume-task", "/api/retry-task", "/api/remove-task"} {
+		rec := postJSON(t, s, path, `{}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s 缺少 id 应返回 400，实际 %d", path, rec.Code)
+		}
+	}
+}
+
+func TestResumeAndRetryTaskViaHTTP(t *testing.T) {
+	s, engine := newTestServer(t)
+
+	// 暂停中 → 可继续
+	paused := engine.Enqueue(&downloader.DownloadRequest{
+		TaskID:  "pause-http",
+		URL:     "https://example.com/a.mp3",
+		Title:   "暂停",
+		Format:  "mp3",
+		SaveDir: t.TempDir(),
+	})
+	engine.CancelTask(paused.ID)
+	rec := postJSON(t, s, "/api/resume-task", `{"id":"pause-http"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"success":true`) {
+		t.Fatalf("暂停任务应可继续，实际 %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 已完成 → 继续/重试都应返回 false
+	tasks := engine.GetTasks()
+	if len(tasks) != 1 {
+		t.Fatalf("任务数量异常: %d", len(tasks))
+	}
+	rec = postJSON(t, s, "/api/retry-task", `{"id":"pause-http"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"success":false`) {
+		t.Fatalf("非失败任务不应允许重试，实际 %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRemoveTaskViaHTTP(t *testing.T) {
+	s, engine := newTestServer(t)
+	task := engine.Enqueue(&downloader.DownloadRequest{
+		TaskID:  "remove-http",
+		URL:     "https://example.com/a.mp3",
+		Title:   "删除",
+		Format:  "mp3",
+		SaveDir: t.TempDir(),
+	})
+	engine.CancelTask(task.ID)
+
+	rec := postJSON(t, s, "/api/remove-task", `{"id":"remove-http"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"success":true`) {
+		t.Fatalf("已结束任务应可删除，实际 %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(engine.GetTasks()) != 0 {
+		t.Fatalf("删除后任务表应为空: %+v", engine.GetTasks())
+	}
+}
+
+func TestConfigReportsRenamedApp(t *testing.T) {
+	s, _ := newTestServer(t)
+	req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("配置接口应返回 200，实际 %d", rec.Code)
+	}
+	var cfg struct {
+		AppName string `json:"appName"`
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cfg); err != nil {
+		t.Fatalf("配置响应不是合法 JSON: %v", err)
+	}
+	if cfg.AppName != "安禾音乐下载器" {
+		t.Fatalf("应用名称应为「安禾音乐下载器」，实际 %q", cfg.AppName)
+	}
+	if cfg.Version == "" {
+		t.Fatal("配置应返回版本号")
+	}
+}
+
 func TestResolveAndLyricRequireIdentifier(t *testing.T) {
 	s, _ := newTestServer(t)
 

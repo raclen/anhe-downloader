@@ -69,7 +69,7 @@ func main() {
 
 	actualPort := listener.Addr().(*net.TCPAddr).Port
 	appURL := fmt.Sprintf("http://127.0.0.1:%d", actualPort)
-	fmt.Printf("♪ 风宝音乐下载器服务已启动: %s\n", appURL)
+	fmt.Printf("♪ 安禾音乐下载器服务已启动: %s\n", appURL)
 
 	httpServer := &http.Server{
 		Handler: srv.Handler(),
@@ -93,7 +93,7 @@ func main() {
 			Debug:     false,
 			AutoFocus: true,
 			WindowOptions: webview2.WindowOptions{
-				Title:  "风宝音乐下载器 ♪",
+				Title:  "安禾音乐下载器 ♪",
 				Width:  1240,
 				Height: 820,
 				IconId: 2,

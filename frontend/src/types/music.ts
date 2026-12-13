@@ -42,6 +42,9 @@ export interface DownloadTask {
   createdAt: number;
 }
 
+/** 任务操作：取消 / 继续 / 重试 / 删除 */
+export type TaskAction = 'cancel' | 'resume' | 'retry' | 'remove';
+
 export interface AppSettings {
   downloadDir: string;
   preferredQuality: MusicQuality;

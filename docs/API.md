@@ -15,8 +15,8 @@
 
 ```json
 {
-  "appName": "风宝音乐下载器",
-  "version": "1.3.2",
+  "appName": "安禾音乐下载器",
+  "version": "1.4.2",
   "defaultDownloadDir": "C:\\Users\\<user>\\Music\\AnHeMusic",
   "hasScript": true,
   "scriptPath": "custom-source.js"
@@ -199,17 +199,26 @@ curl "http://127.0.0.1:45678/api/search?keyword=%E6%99%B4%E5%A4%A9&source=tx&pag
 
 `status` 取值：`pending` / `downloading` / `tagging` / `completed` / `error` / `paused`。
 
+> `format` 与 `savePath` 在下载完成后按**实际音频文件头**修正（例如请求 mp3 但上游是 FLAC，会保存为 `.flac`）。
+
 ---
 
-## POST /api/cancel-task
+## 任务操作接口
+
+四个接口请求体相同，响应均为 `{ "success": bool }`，缺少 `id` 时返回 HTTP 400。
 
 ```json
 { "id": "task_1750000000000_ab12" }
 ```
 
-响应：`{ "success": true }`。取消后任务状态变为 `paused`，并删除 `.downloading` 临时文件。
+| 接口 | 作用 | 可用状态 |
+| --- | --- | --- |
+| `POST /api/cancel-task` | 暂停任务，保留断点文件，状态变为 `paused` | `pending` / `downloading` |
+| `POST /api/resume-task` | 从断点续传（`Range`），状态回到 `pending` | `paused` |
+| `POST /api/retry-task` | 丢弃半成品后重新下载 | `error` |
+| `POST /api/remove-task` | 删除任务记录并清理断点文件 | 非运行中 |
 
-仅 `pending` / `downloading` 状态的任务可取消；任务已完成或正在写入标签时返回 `{ "success": false }`。缺少 `id` 时返回 HTTP 400。
+状态不符时返回 `{ "success": false }`，前端按返回值提示，不视为接口错误。
 
 ---
 

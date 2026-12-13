@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -57,24 +56,28 @@ func usltBody(lrc string) []byte {
 	return appendUTF16String(body, lrc)
 }
 
-// apicBody 封面帧帧体：编码(Latin-1) + MIME + 0 + 图片类型 + 描述 + 0 + 图片数据
+// apicBody 封面帧帧体：编码 + MIME(0x00) + 图片类型 + 描述 + 图片数据
+//
+// 描述必须写成 UTF-16：Windows 资源管理器的缩略图与部分国产播放器只认
+// UTF-16 描述的 APIC，UTF-8/空描述会被忽略，表现为「有封面但缩略图空白」。
+// MIME 字段始终是 Latin-1，不受编码字节影响。
 func apicBody(img []byte) []byte {
 	mime := detectImageMime(img)
 	if mime == "" {
 		mime = "image/jpeg"
 	}
-	body := []byte{0x00}
+	body := []byte{0x01}
 	body = append(body, []byte(mime)...)
 	body = append(body, 0x00)
-	body = append(body, 0x03) // Picture type 3 = Front Cover
-	body = append(body, 0x00) // 空描述
+	body = append(body, 0x03)                 // Picture type 3 = Front Cover
+	body = appendUTF16String(body, "Cover")   // 描述：BOM + UTF-16LE + 终止符
 	body = append(body, img...)
 	return body
 }
 
 // detectImageMime 通过文件头识别图片 MIME，返回空字符串表示不是可识别图片
 func detectImageMime(b []byte) string {
-	if len(b) < 12 {
+	if len(b) < 8 {
 		return ""
 	}
 	switch {
@@ -130,64 +133,36 @@ func buildID3v23Tag(req *DownloadRequest, cover []byte) []byte {
 	return append(tag, frames...)
 }
 
-// writeMP3WithTag 用新标签替换文件开头已有的 ID3v2 标签，音频数据原样保留
-func writeMP3WithTag(filePath string, tag []byte) error {
-	src, err := os.Open(filePath)
-	if err != nil {
-		return err
-	}
-	defer src.Close()
-
+// audioOffsetAfterID3 计算原文件音频数据的起始偏移，跳过已有 ID3v2 标签。
+func audioOffsetAfterID3(src *os.File) int64 {
 	header := make([]byte, id3v23HeaderSize)
-	n, readErr := io.ReadFull(src, header)
-	offset := int64(0)
-	if readErr == nil && n == id3v23HeaderSize && string(header[0:3]) == "ID3" {
-		offset = int64(id3v23HeaderSize) + int64(syncSafeInt(header[6:10]))
-		// v2.4 标签可能带 10 字节 footer
-		if header[5]&0x10 != 0 {
-			offset += id3v23HeaderSize
-		}
+	if _, err := io.ReadFull(src, header); err != nil {
+		return 0
 	}
-	if _, err := src.Seek(offset, io.SeekStart); err != nil {
-		return err
+	if string(header[0:3]) != "ID3" {
+		return 0
 	}
+	offset := int64(id3v23HeaderSize) + int64(syncSafeInt(header[6:10]))
+	// v2.4 标签可能带 10 字节 footer
+	if header[5]&0x10 != 0 {
+		offset += id3v23HeaderSize
+	}
+	return offset
+}
 
-	info, err := src.Stat()
-	if err != nil {
-		return err
-	}
+func ioCopyBuffer(dst io.Writer, src io.Reader) (int64, error) {
+	buf := make([]byte, 256*1024)
+	return io.CopyBuffer(dst, src, buf)
+}
 
-	tmp, err := os.CreateTemp(filepath.Dir(filePath), ".anhe-tag-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	defer func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-	}()
-
-	if _, err := tmp.Write(tag); err != nil {
-		return err
-	}
-	if _, err := io.Copy(tmp, src); err != nil {
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	// Windows 上目标文件仍被打开时 rename 会返回 Access denied，先关闭再重试
-	_ = src.Close()
-	if err := os.Chmod(tmpPath, info.Mode()); err != nil {
-		return fmt.Errorf("设置文件权限失败: %w", err)
-	}
-
-	var renameErr error
+// replaceFile 用暂存副本原子替换目标文件；Windows 上文件句柄刚释放时 rename 会短暂失败。
+func replaceFile(src, dst string) error {
+	var lastErr error
 	for attempt := 0; attempt < 5; attempt++ {
-		if renameErr = os.Rename(tmpPath, filePath); renameErr == nil {
+		if lastErr = os.Rename(src, dst); lastErr == nil {
 			return nil
 		}
-		time.Sleep(time.Duration(80*(attempt+1)) * time.Millisecond)
+		time.Sleep(time.Duration(60*(attempt+1)) * time.Millisecond)
 	}
-	return renameErr
+	return fmt.Errorf("替换音频文件失败: %w", lastErr)
 }
